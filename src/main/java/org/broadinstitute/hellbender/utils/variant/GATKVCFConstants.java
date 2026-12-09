@@ -162,7 +162,8 @@ public final class GATKVCFConstants {
     public static final String FRAGMENT_ALLELE_DEPTHS =             "FAD";
 
     // flow annotations
-    public static final String FLOW_HMER_INDEL_BIAS_KEY =           "X_HIB";
+    public static final String FLOW_HMER_INDEL_BIAS_DOWN_KEY =      "X_HIB_DOWN";
+    public static final String FLOW_HMER_INDEL_BIAS_UP_KEY =        "X_HIB_UP";
     public final static String FLOW_INDEL_CLASSIFY =                "X_IC";
     public final static String FLOW_INDEL_LENGTH =                  "X_IL";
     public final static String FLOW_HMER_INDEL_LENGTH =             "X_HIL";

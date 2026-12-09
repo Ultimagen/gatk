@@ -2,6 +2,8 @@ package org.broadinstitute.hellbender.tools.walkers.annotator.flow;
 
 import htsjdk.variant.variantcontext.*;
 import htsjdk.variant.vcf.VCFFormatHeaderLine;
+import htsjdk.variant.vcf.VCFHeaderLineCount;
+import htsjdk.variant.vcf.VCFHeaderLineType;
 import org.broadinstitute.hellbender.GATKBaseTest;
 import org.broadinstitute.hellbender.engine.ReadsDataSource;
 import org.broadinstitute.hellbender.engine.ReadsPathDataSource;
@@ -37,8 +39,13 @@ public class HmerIndelBiasTest extends GATKBaseTest {
 
     @Test
     public void testDescription(){
-        String[] constants = {GATKVCFConstants.FLOW_HMER_INDEL_BIAS_KEY};
-        VCFFormatHeaderLine[] hlines    = {GATKVCFHeaderLines.getFormatLine(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_KEY)};
+        String[] constants = {GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY, GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY};
+        VCFFormatHeaderLine[] hlines    = {GATKVCFHeaderLines.getFormatLine(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY),
+                GATKVCFHeaderLines.getFormatLine(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY)};
+        for (VCFFormatHeaderLine hline : hlines) {
+            Assert.assertEquals(hline.getCountType(), VCFHeaderLineCount.R);
+            Assert.assertEquals(hline.getType(), VCFHeaderLineType.Integer);
+        }
         Assert.assertEquals(new HmerIndelBias().getKeyNames(), new ArrayList<>(Arrays.asList(constants)));
         Assert.assertEquals(new HmerIndelBias().getDescriptions(), new ArrayList<>(Arrays.asList(hlines)));
     }
@@ -52,7 +59,8 @@ public class HmerIndelBiasTest extends GATKBaseTest {
                         TEST_FILES_DIR + "no_variant.bam", // BAM
                         new SimpleInterval("ref", 150, 150), // Location
                         false,
-                        null,// Expected output
+                        null, // Expected X_HIB_DOWN
+                        null, // Expected X_HIB_UP
                         "NoVariant"
                 },
                 {
@@ -61,7 +69,8 @@ public class HmerIndelBiasTest extends GATKBaseTest {
                         TEST_FILES_DIR + "hmer_ins_122.bam",
                         new SimpleInterval("ref", 122, 122),
                         true,
-                        "0,24|0,0",
+                        new int[]{0, 0},
+                        new int[]{24, 0},
                         "HmerInsVariant"
                 },
                 {
@@ -70,7 +79,8 @@ public class HmerIndelBiasTest extends GATKBaseTest {
                         TEST_FILES_DIR + "hmer_del_122.bam",
                         new SimpleInterval("ref", 122, 123),
                         true,
-                        "20,0|0,0",
+                        new int[]{20, 0},
+                        new int[]{0, 0},
                         "HmerDelVariant"
                 },
 
@@ -81,6 +91,7 @@ public class HmerIndelBiasTest extends GATKBaseTest {
                         new SimpleInterval("ref", 150, 150),
                         false,
                         null,
+                        null,
                         "SNPVariant"
                 },
                 {
@@ -89,6 +100,7 @@ public class HmerIndelBiasTest extends GATKBaseTest {
                         TEST_FILES_DIR + "indel_150.bam",
                         new SimpleInterval("ref", 150, 150),
                         false,
+                        null,
                         null,
                         "NonHmerVariant"
                 }
@@ -104,7 +116,8 @@ public class HmerIndelBiasTest extends GATKBaseTest {
             String bamPath,
             SimpleInterval interval,
             boolean outputExpected,
-            String expectedOutput,
+            int[] expectedDown,
+            int[] expectedUp,
             String testName
     ) {
         final List<Allele> ALLELES = Arrays.asList(REF, ALT);
@@ -138,12 +151,20 @@ public class HmerIndelBiasTest extends GATKBaseTest {
         ReferenceContext refContext = new ReferenceContext(new ReferenceFileSource(IOUtils.getPath(TEST_FILES_DIR + "ref.fa")), referenceInterval);
 
         annotator.annotate(refContext, vc, gAC, gb, likelihoods);
+        final Genotype annotated = gb.make();
         if (outputExpected){
-            Assert.assertEquals(gb.make().hasExtendedAttribute("X_HIB"), true, "Test: " + testName);
-            Assert.assertEquals(gb.make().getExtendedAttribute("X_HIB"), expectedOutput, "Test: " + testName);
-
+            Assert.assertTrue(annotated.hasExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY), "Test: " + testName);
+            Assert.assertTrue(annotated.hasExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY), "Test: " + testName);
+            final int[] down = (int[]) annotated.getExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY);
+            final int[] up = (int[]) annotated.getExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY);
+            // Number=R: one value per allele, in VCF allele order
+            Assert.assertEquals(down.length, vc.getNAlleles(), "Test: " + testName);
+            Assert.assertEquals(up.length, vc.getNAlleles(), "Test: " + testName);
+            Assert.assertEquals(down, expectedDown, "Test: " + testName);
+            Assert.assertEquals(up, expectedUp, "Test: " + testName);
         } else {
-            Assert.assertEquals(gb.make().hasExtendedAttribute("X_HIB"), false, "Test: " + testName);
+            Assert.assertFalse(annotated.hasExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY), "Test: " + testName);
+            Assert.assertFalse(annotated.hasExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY), "Test: " + testName);
         }
 
         referenceReader.close();

@@ -24,9 +24,15 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
 
     private static final OneShotLogger oneShotLogger = new OneShotLogger(HmerIndelBias.class);
 
+    /**
+     * Maximal distance (in hmer length) from the allele's expected hmer length that is counted when
+     * comparing the probability mass below and above the expected length.
+     */
+    static final int MAX_HMER_LENGTH_OFFSET = 2;
+
     @Override
     public List<String> getKeyNames() {
-        return Arrays.asList(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_KEY);
+        return Arrays.asList(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY, GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY);
     }
 
     @Override
@@ -35,28 +41,28 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
     }
 
     /**
-     * Determines if the input VariantContext is a homopolymer indel
+     * Classifies the variant using FlowAnnotatorBase and returns the classification context
+     * if the variant is a homopolymer indel.
      * @param vc the VariantContext to check
      * @param ref the reference context
      * @param likelihoods the allele likelihoods
-     * @return true if the variant is a homopolymer indel, false otherwise
+     * @return the LocalContext holding the indel/hmer classification attributes if the variant is a
+     * homopolymer indel, null otherwise
      */
-    private boolean isHomopolymerIndel(VariantContext vc, ReferenceContext ref, AlleleLikelihoods<GATKRead, Allele> likelihoods) {
-        // Create LocalContext using FlowAnnotatorBase's infrastructure
+    private LocalContext classifyHomopolymerIndel(VariantContext vc, ReferenceContext ref, AlleleLikelihoods<GATKRead, Allele> likelihoods) {
         final LocalContext localContext = new LocalContext(ref, vc, likelihoods, true);
-        
+
         if (!localContext.generateAnnotation) {
-            return false;
+            return null;
         }
-        
+
         // Use existing FlowAnnotatorBase methods to classify the variant
         indelClassify(vc, localContext);
         isHmerIndel(vc, localContext);
         variantType(vc, localContext);
-        
-        // Check if variant type is homopolymer indel
-        Object variantType = localContext.attributes.get(GATKVCFConstants.FLOW_VARIANT_TYPE);
-        return C_H_MER.equals(variantType);
+
+        final Object variantType = localContext.attributes.get(GATKVCFConstants.FLOW_VARIANT_TYPE);
+        return C_H_MER.equals(variantType) ? localContext : null;
     }
 
     @Override
@@ -66,7 +72,8 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
                          final GenotypeBuilder gb,
                          final AlleleLikelihoods<GATKRead, Allele> likelihoods) {
         // If the input VariantContext is not homopolymer indel - do nothing
-        if (!isHomopolymerIndel(vc, ref, likelihoods)) {
+        final LocalContext localContext = classifyHomopolymerIndel(vc, ref, likelihoods);
+        if (localContext == null) {
             return;
         }
         
@@ -109,11 +116,6 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
                 .map(read -> (GATKRead) read)
                 .filter( read -> read.contains(loc)).collect(Collectors.toList()));
         
-        // Get homopolymer information using FlowAnnotatorBase
-        final LocalContext localContext = new LocalContext(ref, vc, likelihoods, true);
-        indelClassify(vc, localContext);
-        isHmerIndel(vc, localContext);
-
         // Create maps for allele-to-homopolymer information
         Map<Allele, Integer> alleleToHmerLength = new HashMap<>();
         Map<Allele, Character> alleleToHmerBase = new HashMap<>();
@@ -230,9 +232,9 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
             double probAbove = 0.0;
             
             for (int j = 0; j < callProbs.length; j++) {
-                if ((j < hmerLength) && (hmerLength-j <=2)) {
+                if ((j < hmerLength) && (hmerLength - j <= MAX_HMER_LENGTH_OFFSET)) {
                     probBelow += callProbs[j];
-                } else if ((j > hmerLength)&&(j-hmerLength <=2)) {
+                } else if ((j > hmerLength) && (j - hmerLength <= MAX_HMER_LENGTH_OFFSET)) {
                     probAbove += callProbs[j];
                 }
             }
@@ -252,14 +254,17 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
             }
         }
         
-        // Format output as "|" separated tuples
-        List<String> alleleBiasStrings = new ArrayList<>();
-        for (Allele allele : vc.getAlleles()) {
-            int[] counts = biasCounts.get(allele);
-            alleleBiasStrings.add(counts[0] + ";" + counts[1]);
+        // Output two per-allele (Number=R) arrays in VCF allele order, so that allele subsetting
+        // (e.g. in GenotypeGVCFs) keeps them aligned with the alleles
+        final List<Allele> alleles = vc.getAlleles();
+        final int[] downCounts = new int[alleles.size()];
+        final int[] upCounts = new int[alleles.size()];
+        for (int i = 0; i < alleles.size(); i++) {
+            final int[] counts = biasCounts.get(alleles.get(i));
+            downCounts[i] = counts[0];
+            upCounts[i] = counts[1];
         }
-        
-        String biasAnnotation = String.join("|", alleleBiasStrings);
-        gb.attribute(getKeyNames().get(0), biasAnnotation);
+        gb.attribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY, downCounts);
+        gb.attribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY, upCounts);
     }
 }
