@@ -24,6 +24,7 @@ import org.testng.annotations.Test;
 import org.testng.annotations.DataProvider;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -168,6 +169,35 @@ public class HmerIndelBiasTest extends GATKBaseTest {
         }
 
         referenceReader.close();
+        readsDataSource.close();
+    }
+
+    @Test
+    public void testUninformativeReadsAreNotCounted() {
+        // Same hmer insertion as HmerInsVariant (24 REF reads lean up there), but every read has equal REF/ALT
+        // likelihoods. Such reads are tie-broken to REF by bestAllelesBreakingTies and must not be counted (as in AD).
+        final Allele REF = Allele.create("G", true);
+        final Allele ALT = Allele.create("GT");
+        final List<Allele> ALLELES = Arrays.asList(REF, ALT);
+        final ReadsDataSource readsDataSource = new ReadsPathDataSource(IOUtils.getPath(TEST_FILES_DIR + "hmer_ins_122.bam"));
+        final List<GATKRead> uninformativeReads = new ArrayList<>();
+        for (GATKRead read : readsDataSource) {
+            uninformativeReads.add(new FlowBasedRead(read, "TGCA", 20, new FlowBasedAlignmentArgumentCollection()));
+        }
+        final AlleleLikelihoods<GATKRead, Allele> likelihoods = ArtificialAnnotationUtils.makeLikelihoods(
+                SAMPLE, Collections.emptyList(), Collections.emptyList(), uninformativeReads, -100.0, -100.0, -1.0, REF, ALT);
+
+        final Genotype g = new GenotypeBuilder(SAMPLE, ALLELES).DP(50).make();
+        final VariantContext vc = new VariantContextBuilder("test", "ref", 122, 122, ALLELES)
+                .log10PError(-5).genotypes(Arrays.asList(g)).make();
+        final GenotypeBuilder gb = new GenotypeBuilder(g);
+        final ReferenceContext refContext = new ReferenceContext(new ReferenceFileSource(IOUtils.getPath(TEST_FILES_DIR + "ref.fa")),
+                new SimpleInterval(vc.getContig(), vc.getStart() - 20, vc.getEnd() + 20));
+
+        new HmerIndelBias().annotate(refContext, vc, g, gb, likelihoods);
+        final Genotype annotated = gb.make();
+        Assert.assertEquals((int[]) annotated.getExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_DOWN_KEY), new int[]{0, 0});
+        Assert.assertEquals((int[]) annotated.getExtendedAttribute(GATKVCFConstants.FLOW_HMER_INDEL_BIAS_UP_KEY), new int[]{0, 0});
         readsDataSource.close();
     }
 

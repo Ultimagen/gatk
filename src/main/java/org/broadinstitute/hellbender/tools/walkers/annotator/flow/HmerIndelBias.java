@@ -185,10 +185,13 @@ public class HmerIndelBias extends FlowAnnotatorBase implements GenotypeAnnotati
         // Get best alleles for each read using likelihoods
         Collection<AlleleLikelihoods<GATKRead, Allele>.BestAllele> bestAlleles = likelihoods.bestAllelesBreakingTies(sampleName);
         
-        // Convert to Map for easier lookup
+        // Convert to Map for easier lookup. Only informative reads are counted (same rule as AD):
+        // uninformative reads are tie-broken to REF and would inflate the REF counts, especially at multiallelic sites.
         Map<GATKRead, Allele> readToBestAllele = new HashMap<>();
         for (AlleleLikelihoods<GATKRead, Allele>.BestAllele bestAllele : bestAlleles) {
-            readToBestAllele.put(bestAllele.evidence, bestAllele.allele);
+            if (bestAllele.isInformative()) {
+                readToBestAllele.put(bestAllele.evidence, bestAllele.allele);
+            }
         }
         
         // Initialize bias counters for each alternate allele
