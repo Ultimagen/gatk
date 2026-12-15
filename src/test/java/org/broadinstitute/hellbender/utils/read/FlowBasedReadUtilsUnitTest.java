@@ -1,6 +1,7 @@
 package org.broadinstitute.hellbender.utils.read;
 import htsjdk.samtools.*;
 import org.broadinstitute.hellbender.GATKBaseTest;
+import org.broadinstitute.hellbender.exceptions.GATKException;
 import org.broadinstitute.hellbender.tools.FlowBasedArgumentCollection;
 import org.testng.Assert;
 import org.testng.annotations.DataProvider;
@@ -138,4 +139,124 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         FlowBasedReadUtils.isFlowPlatform(hdr, read);
     }
 
+
+    // ---- tp tag decoding (old tp:B:c and sparse tp:Z + @HD mq) ----
+
+    private static SAMFileHeader tpHeader(final String mq) {
+        final SAMFileHeader header = new SAMFileHeader();
+        final SAMReadGroupRecord rg = new SAMReadGroupRecord("rg1");
+        rg.setPlatform("ULTIMA");
+        rg.setFlowOrder("TGCA");
+        if (mq != null) {
+            header.setAttribute("mq", mq);
+        }
+        header.addReadGroup(rg);
+        return header;
+    }
+
+    private static SAMRecord tpRecord(final SAMFileHeader header, final String qual, final Object tp) {
+        final SAMRecord rec = new SAMRecord(header);
+        rec.setReadName("r1");
+        rec.setReadUnmappedFlag(true);
+        rec.setReadString("CAGAGCCACCCACG".substring(0, qual.length()));
+        rec.setBaseQualityString(qual);
+        rec.setAttribute("RG", "rg1");
+        if (tp != null) {
+            rec.setAttribute("tp", tp);
+        }
+        return rec;
+    }
+
+    @Test
+    public void testTpOldFormat() {
+        final byte[] tp = {0, 1, 1, 0, 1, -1, -1, 1, 1, -1, 1, 0, 1, 1};
+        final SAMRecord rec = tpRecord(tpHeader(null), "DDDD:::*:D:D::", tp);
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(rec, null), tp);
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(new SAMRecordToGATKReadAdapter(rec), rec.getHeader()), tp);
+    }
+
+    @Test
+    public void testTpSparse() {
+        final SAMRecord rec = tpRecord(tpHeader("D"), "DDDD:::*:D:D::", "+--+++++");
+        final byte[] expected = {0, 0, 0, 0, 1, -1, -1, 1, 1, 0, 1, 0, 1, 1};
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(rec, null), expected);
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(new SAMRecordToGATKReadAdapter(rec), rec.getHeader()), expected);
+    }
+
+    @Test
+    public void testTpAbsent() {
+        final SAMRecord withMq = tpRecord(tpHeader("D"), "DDDD", null);
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(withMq, null), new byte[4]);
+        Assert.assertTrue(FlowBasedReadUtils.hasFlowTags(withMq));
+        Assert.assertTrue(FlowBasedReadUtils.isFlowPlatform(withMq.getHeader(), new SAMRecordToGATKReadAdapter(withMq)));
+
+        // empty string is also all zeros
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(tpRecord(tpHeader("D"), "DDDD", ""), null), new byte[4]);
+
+        // no tp and no mq: not a tp read
+        final SAMRecord noMq = tpRecord(tpHeader(null), "DDDD", null);
+        Assert.assertNull(FlowBasedReadUtils.getTpValues(noMq, null));
+        Assert.assertFalse(FlowBasedReadUtils.hasFlowTags(noMq));
+    }
+
+    @Test
+    public void testTpBoundaryAndZeroChar() {
+        // mq='@' (Q31): Q30 ('?') < mq consumes a char, Q31 ('@') and Q35 ('D') do not; '0' decodes as 0
+        final SAMRecord rec = tpRecord(tpHeader("@"), "?@D?", "+0");
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(rec, null), new byte[] {1, 0, 0, 0});
+        // all QUAL >= mq, no tp: all zeros
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(tpRecord(tpHeader("@"), "@DD@", null), null), new byte[4]);
+        // Q35 base with mq='E' (Q36) consumes a char
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(tpRecord(tpHeader("E"), "DD", "-+"), null), new byte[] {-1, 1});
+    }
+
+    @DataProvider(name = "badTp")
+    public Object[][] badTp() {
+        return new Object[][] {
+                {"D", "D::", "+"},      // too short
+                {"D", "D::", "+-+"},    // leftover
+                {"D", "D::", "+x"},     // bad character
+                {null, "D::", "+-"},    // tp:Z without mq
+                {"35", "D::", "+-"},    // integer mq is invalid
+                {"", "D::", "+-"},      // empty mq
+        };
+    }
+
+    @Test(dataProvider = "badTp", expectedExceptions = GATKException.class)
+    public void testTpInvalid(final String mq, final String qual, final String tp) {
+        FlowBasedReadUtils.getTpValues(tpRecord(tpHeader(mq), qual, tp), null);
+    }
+
+    // ---- real 5.6 Sammer slice (testdata_v3, @HD mq:@): needs a reference, skipped if it is not available ----
+    // optional integration test (network): the same decoder can be run on the full CRAM
+    // s3://ultimagen-pipelines-380827583499-us-east-1-runs-data/jenkins-uploads/3024603388003/integration-main.239/2194/3024603388003-20261214_1637/3024603388003-L13438-Z0145-CATGCTATAGCAATGAT/3024603388003-L13438-Z0145-CATGCTATAGCAATGAT.cram
+    @Test
+    public void testTpRealSlice() throws java.io.IOException {
+        final String refPath = System.getProperty("tp.test.reference", "/data/ref/Homo_sapiens_assembly38.fasta");
+        if (!new File(refPath).exists()) {
+            throw new org.testng.SkipException("reference not available: " + refPath);
+        }
+        final File dir = new File(packageRootTestDir + "utils/read/flow/tp_v3");
+        final List<String[]> expected = new ArrayList<>();
+        for (final String line : java.nio.file.Files.readAllLines(new File(dir, "real_5_6_chr20.expected.tsv").toPath())) {
+            final String[] f = line.split("\t", -1);
+            expected.add(new String[] {f[0], f[3]});
+        }
+        int n = 0;
+        try (final SamReader reader = SamReaderFactory.makeDefault().referenceSequence(new File(refPath))
+                .validationStringency(ValidationStringency.SILENT).open(new File(dir, "real_5_6_chr20.cram"))) {
+            Assert.assertEquals(reader.getFileHeader().getAttribute("mq"), "@");
+            for (final SAMRecord rec : reader) {
+                final byte[] tp = FlowBasedReadUtils.getTpValues(rec, reader.getFileHeader());
+                final StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < tp.length; i++) {
+                    sb.append(i > 0 ? "," : "").append(tp[i]);
+                }
+                Assert.assertEquals(rec.getReadName(), expected.get(n)[0]);
+                Assert.assertEquals(sb.toString(), expected.get(n)[1], rec.getReadName());
+                n++;
+            }
+        }
+        Assert.assertEquals(n, expected.size());
+    }
 }

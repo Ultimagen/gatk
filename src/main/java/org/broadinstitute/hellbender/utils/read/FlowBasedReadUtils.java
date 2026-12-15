@@ -165,6 +165,96 @@ public class FlowBasedReadUtils {
         }
     }
 
+    /** name of the @HD header attribute holding the Phred+33 character of the QUAL threshold (tp:Z sparse format) */
+    public static final String HEADER_MQ_ATTRIBUTE = "mq";
+
+    /**
+     * @return the integer phred threshold declared by the @HD mq attribute of the header (mq is exactly one printable
+     * character, '!'..'~', the Phred+33 encoding of the threshold, e.g. '@' = Q31), or null if absent
+     * @throws GATKException if the attribute is not exactly one printable character (e.g. "31")
+     */
+    public static Integer getHeaderMq(final SAMFileHeader header) {
+        if ( header == null ) {
+            return null;
+        }
+        final String mq = header.getAttribute(HEADER_MQ_ATTRIBUTE);
+        if ( mq == null ) {
+            return null;
+        }
+        if ( mq.length() != 1 || mq.charAt(0) < '!' || mq.charAt(0) > '~' ) {
+            throw new GATKException("Illegal @HD mq attribute (expected exactly one Phred+33 character): " + mq);
+        }
+        return mq.charAt(0) - 33;
+    }
+
+    /**
+     * Decode the tp tag of a record into a dense per-base array of -1/0/+1.
+     * Supports the old format (tp:B:c, one value per base) and the sparse format (tp:Z): every base whose
+     * QUAL (phred) is below the @HD mq threshold (mq is a single Phred+33 character) consumes the next tp character ('+' = +1, '-' = -1, '0' = NaN, read as 0);
+     * bases with QUAL &gt;= mq are 0 and consume no character. An absent tag means all zeros when mq is present.
+     *
+     * @param rec record
+     * @param header header holding @HD mq (if null, the record's own header is used)
+     * @return dense tp array, or null if the read has no tp tag and the header has no mq
+     * @throws GATKException if the sparse tag is malformed, or mq is missing for a tp:Z tag
+     */
+    public static byte[] getTpValues(final SAMRecord rec, final SAMFileHeader header) {
+        final Object tp = rec.getAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+        if ( tp != null && !(tp instanceof String) ) {
+            return rec.getSignedByteArrayAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+        }
+
+        final SAMFileHeader hdr = (header != null) ? header : rec.getHeader();
+        final Integer mq = getHeaderMq(hdr);
+        if ( mq == null ) {
+            if ( tp == null ) {
+                return null;
+            }
+            throw new GATKException("tp:Z tag requires @HD mq attribute: " + rec.getReadName());
+        }
+
+        final byte[] quals = rec.getBaseQualities();
+        final byte[] result = new byte[quals.length];
+        final String sparse = (tp == null) ? "" : (String)tp;
+        int next = 0;
+        for ( int i = 0 ; i < quals.length ; i++ ) {
+            if ( quals[i] >= mq ) {
+                continue;
+            }
+            if ( next >= sparse.length() ) {
+                throw new GATKException("tp string too short for read " + rec.getReadName());
+            }
+            final char c = sparse.charAt(next++);
+            if ( c == '0' ) {
+                result[i] = 0;
+            } else if ( c == '+' ) {
+                result[i] = 1;
+            } else if ( c == '-' ) {
+                result[i] = -1;
+            } else {
+                throw new GATKException("Illegal character '" + c + "' in tp string of read " + rec.getReadName());
+            }
+        }
+        if ( next != sparse.length() ) {
+            throw new GATKException("tp string has leftover characters for read " + rec.getReadName());
+        }
+        return result;
+    }
+
+    /** same as {@link #getTpValues(SAMRecord, SAMFileHeader)} for a GATKRead */
+    public static byte[] getTpValues(final GATKRead read, final SAMFileHeader header) {
+        if ( read instanceof SAMRecordToGATKReadAdapter ) {
+            return getTpValues(((SAMRecordToGATKReadAdapter)read).getEncapsulatedSamRecord(), header);
+        }
+        // no access to the underlying record type: only the old format can be handled
+        return read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+    }
+
+    /** true if the read has flow tags, or (header permitting) the header declares @HD mq (absent tp == all zeros) */
+    public static boolean hasFlowTags(final GATKRead rec, final SAMFileHeader hdr) {
+        return hasFlowTags(rec) || getHeaderMq(hdr) != null;
+    }
+
     public static boolean hasFlowTags(final GATKRead rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
@@ -173,6 +263,7 @@ public class FlowBasedReadUtils {
 
     public static boolean hasFlowTags(final SAMRecord rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
+                || getHeaderMq(rec.getHeader()) != null
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
 
@@ -187,14 +278,14 @@ public class FlowBasedReadUtils {
      * @return true if the read is flow-based
      */
     public static boolean isFlowPlatform(final SAMFileHeader hdr, final GATKRead read) {
-        if (!hasFlowTags(read)){
+        if (!hasFlowTags(read, hdr)){
             return false;
         }
         return getReadGroupInfo(hdr, read).isFlowPlatform;
     }
     public static synchronized ReadGroupInfo getReadGroupInfo(final SAMFileHeader hdr, final GATKRead read) {
 
-        if ( !hasFlowTags(read) ) {
+        if ( !hasFlowTags(read, hdr) ) {
             throw new IllegalArgumentException("read must be flow based: " + read);
         }
 
