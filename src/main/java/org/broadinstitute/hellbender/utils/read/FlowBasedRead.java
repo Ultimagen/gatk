@@ -186,6 +186,7 @@ public class FlowBasedRead extends SAMRecordToGATKReadAdapter implements GATKRea
      * @param fbargs arguments that control resolution etc. of the flow matrix
      */
     public FlowBasedRead(final GATKRead read, final String flowOrder, final int maxHmer, final FlowBasedArgumentCollection fbargs) {
+        // convertToSAMRecord(null) would strip the header, which holds @HD mq needed to decode sparse tp:Z
         this((read instanceof SAMRecordToGATKReadAdapter) ? ((SAMRecordToGATKReadAdapter)read).getEncapsulatedSamRecord() : read.convertToSAMRecord(null), flowOrder, maxHmer, fbargs);
     }
 
@@ -205,8 +206,7 @@ public class FlowBasedRead extends SAMRecordToGATKReadAdapter implements GATKRea
         this.samRecord = samRecord;
 
         // read flow matrix in. note that below code contains accommodates for old formats
-        if ( samRecord.hasAttribute(FLOW_MATRIX_TAG_NAME)
-                || (FlowBasedReadUtils.hasFlowTags(samRecord) && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_KR) && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI)) ) {
+        if ( hasTpFormat() ) {
             perHmerMinErrorProb = fbargs.fillingValue;
             totalMinErrorProb = perHmerMinErrorProb;
             // this path is the production path. A flow read should contain a FLOW_MATRIX_TAG_NAME tag
@@ -477,7 +477,14 @@ public class FlowBasedRead extends SAMRecordToGATKReadAdapter implements GATKRea
     }
 
     private boolean isBaseFormat() {
-       return samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI) || FlowBasedReadUtils.getTpValues(samRecord, null) != null;
+       return samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI) || hasTpFormat();
+    }
+
+    // current format: tp present, or tp omitted (all zeros) in which case the read still carries t0
+    private boolean hasTpFormat() {
+        return samRecord.hasAttribute(FLOW_MATRIX_TAG_NAME)
+                || (samRecord.hasAttribute(FLOW_MATRIX_T0_TAG_NAME)
+                    && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_KR) && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI));
     }
 
     private void fillFlowMatrix(final int [] kh, final int [] kf,

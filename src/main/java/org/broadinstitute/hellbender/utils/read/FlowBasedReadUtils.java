@@ -184,7 +184,7 @@ public class FlowBasedReadUtils {
         if ( mq.length() != 1 || mq.charAt(0) < '!' || mq.charAt(0) > '~' ) {
             throw new GATKException("Illegal @HD mq attribute (expected exactly one Phred+33 character): " + mq);
         }
-        return mq.charAt(0) - 33;
+        return SAMUtils.fastqToPhred(mq.charAt(0));
     }
 
     /**
@@ -292,20 +292,16 @@ public class FlowBasedReadUtils {
         return read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
     }
 
-    /** true if the read has flow tags, or (header permitting) the header declares @HD mq (absent tp == all zeros) */
-    public static boolean hasFlowTags(final GATKRead rec, final SAMFileHeader hdr) {
-        return hasFlowTags(rec) || getHeaderMq(hdr) != null;
-    }
-
     public static boolean hasFlowTags(final GATKRead rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
+                || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
     }
 
     public static boolean hasFlowTags(final SAMRecord rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
-                || getHeaderMq(rec.getHeader()) != null
+                || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
 
@@ -320,14 +316,14 @@ public class FlowBasedReadUtils {
      * @return true if the read is flow-based
      */
     public static boolean isFlowPlatform(final SAMFileHeader hdr, final GATKRead read) {
-        if (!hasFlowTags(read, hdr)){
+        if (!hasFlowTags(read)){
             return false;
         }
         return getReadGroupInfo(hdr, read).isFlowPlatform;
     }
     public static synchronized ReadGroupInfo getReadGroupInfo(final SAMFileHeader hdr, final GATKRead read) {
 
-        if ( !hasFlowTags(read, hdr) ) {
+        if ( !hasFlowTags(read) ) {
             throw new IllegalArgumentException("read must be flow based: " + read);
         }
 

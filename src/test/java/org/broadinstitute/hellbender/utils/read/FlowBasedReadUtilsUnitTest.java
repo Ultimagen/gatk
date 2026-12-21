@@ -186,6 +186,7 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
     @Test
     public void testTpAbsent() {
         final SAMRecord withMq = tpRecord(tpHeader("D"), "DDDD", null);
+        withMq.setAttribute("t0", "DDDD"); // a flow read always carries t0, even when tp is omitted
         Assert.assertEquals(FlowBasedReadUtils.getTpValues(withMq, null), new byte[4]);
         Assert.assertTrue(FlowBasedReadUtils.hasFlowTags(withMq));
         Assert.assertTrue(FlowBasedReadUtils.isFlowPlatform(withMq.getHeader(), new SAMRecordToGATKReadAdapter(withMq)));
@@ -235,6 +236,21 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         final SAMRecord rec = tpRecord(tpHeader("D"), "D::D:", "+-+");
         new SAMRecordToGATKReadAdapter(rec).hardClipAttributes(1, 2, 5);
         Assert.assertEquals(rec.getAttribute("tp"), "+-");
+    }
+
+    @Test
+    public void testFlowBasedReadFromGatkReadSparseTp() {
+        final SAMFileHeader header = tpHeader("D");
+        final SAMRecord rec = tpRecord(header, "DDDDD::DDDDDDD", "+-");
+        rec.setAttribute("t0", "DDDDDDDDDDDDDD");
+        rec.setCigarString("14M");
+        final FlowBasedArgumentCollection fbargs = new FlowBasedArgumentCollection();
+        Assert.assertNotNull(new FlowBasedRead(new SAMRecordToGATKReadAdapter(rec), "TGCA", 12, fbargs));
+        // tp omitted
+        final SAMRecord absent = tpRecord(header, "DDDDD::DDDDDDD", null);
+        absent.setAttribute("t0", "DDDDDDDDDDDDDD");
+        absent.setCigarString("14M");
+        Assert.assertNotNull(new FlowBasedRead(new SAMRecordToGATKReadAdapter(absent), "TGCA", 12, fbargs));
     }
 
     private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
@@ -289,8 +305,6 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
     }
 
     // ---- real 5.6 Sammer slice (testdata_v3, @HD mq:@): needs a reference, skipped if it is not available ----
-    // optional integration test (network): the same decoder can be run on the full CRAM
-    // s3://ultimagen-pipelines-380827583499-us-east-1-runs-data/jenkins-uploads/3024603388003/integration-main.239/2194/3024603388003-20261214_1637/3024603388003-L13438-Z0145-CATGCTATAGCAATGAT/3024603388003-L13438-Z0145-CATGCTATAGCAATGAT.cram
     @Test
     public void testTpRealSlice() throws java.io.IOException {
         final String refPath = System.getProperty("tp.test.reference", "/data/ref/Homo_sapiens_assembly38.fasta");
