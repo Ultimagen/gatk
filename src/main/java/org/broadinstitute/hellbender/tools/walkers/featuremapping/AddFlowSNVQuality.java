@@ -288,6 +288,8 @@ public final class AddFlowSNVQuality extends ReadWalker {
         if ( aqArgs.outputQualityAttribute != null ) {
             read.setAttribute(aqArgs.outputQualityAttribute, new String(convertErrorProbToFastq(readProbs.baseProbs)));
         } else {
+            // sparse tp is encoded against the current QUAL: make it dense before QUAL is replaced
+            FlowBasedReadUtils.densifySparseTp(read, hdr);
             read.setBaseQualities(convertErrorProbToPhred(readProbs.baseProbs));
         }
         for ( int i = 0 ; i < flowOrderLength ; i++ ) {

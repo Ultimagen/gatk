@@ -284,6 +284,21 @@ public class FlowBasedReadUtils {
         return sparse.substring(before, before + within);
     }
 
+    /**
+     * If the read carries a sparse tp:Z tag, replace it by the dense tp:B:c equivalent (decoded against the CURRENT
+     * qualities). Call this before changing the read's QUAL: sparse tp is tied to the QUAL/mq mask, so replacing QUAL
+     * would otherwise leave the tag undecodable or silently misaligned. An absent tp (all zeros) and an already dense tp
+     * are independent of QUAL and are left alone.
+     */
+    public static void densifySparseTp(final GATKRead read, final SAMFileHeader header) {
+        if ( read instanceof SAMRecordToGATKReadAdapter ) {
+            final SAMRecord rec = ((SAMRecordToGATKReadAdapter)read).getEncapsulatedSamRecord();
+            if ( rec.getAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME) instanceof String ) {
+                read.setAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME, getTpValues(rec, header));
+            }
+        }
+    }
+
     /** same as {@link #getTpValues(SAMRecord, SAMFileHeader)} for a GATKRead */
     public static byte[] getTpValues(final GATKRead read, final SAMFileHeader header) {
         if ( read instanceof SAMRecordToGATKReadAdapter ) {
