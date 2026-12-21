@@ -302,6 +302,26 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         Assert.assertEquals(FlowBasedReadUtils.getTpValues(clipped, header), new byte[] {-1, 0});
     }
 
+    @Test
+    public void testFlowBasedReadHeaderlessSparseTp() {
+        // headerless read (e.g. Spark source): fails without mq, works once the header is restored
+        final SAMFileHeader header = tpHeader("D");
+        final SAMRecord rec = tpRecord(header, "DDDDD::DDDDDDD", "+-");
+        rec.setAttribute("t0", "DDDDDDDDDDDDDD");
+        rec.setCigarString("14M");
+        rec.setHeaderStrict(null);
+        final GATKRead read = new SAMRecordToGATKReadAdapter(rec);
+        final FlowBasedArgumentCollection fbargs = new FlowBasedArgumentCollection();
+        try {
+            new FlowBasedRead(read, "TGCA", 12, fbargs);
+            Assert.fail("expected GATKException for missing @HD mq");
+        } catch (GATKException expected) {
+            Assert.assertTrue(expected.getMessage().contains("mq"));
+        }
+        ReadUtils.restoreHeaderIfNecessary(read, header);
+        Assert.assertNotNull(new FlowBasedRead(read, "TGCA", 12, fbargs));
+    }
+
     private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
         final SAMRecord rec = tpRecord(header, qual, tp);
         rec.setCigarString(rec.getReadLength() + "M");
