@@ -322,6 +322,36 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         Assert.assertNotNull(new FlowBasedRead(read, "TGCA", 12, fbargs));
     }
 
+    @Test
+    public void testOmittedTpWithoutT0RecognizedByMq() {
+        // neither tp nor t0, but @HD mq declared: still a flow read, tp is all zeros
+        final SAMFileHeader header = tpHeader("D");
+        final SAMRecord rec = tpRecord(header, "DDDDD::DDDDDDD", null);
+        rec.setCigarString("14M");
+        Assert.assertTrue(FlowBasedReadUtils.hasFlowTags(rec));
+        final GATKRead read = new SAMRecordToGATKReadAdapter(rec);
+        Assert.assertTrue(FlowBasedReadUtils.hasFlowTags(read, header));
+        Assert.assertTrue(FlowBasedReadUtils.isFlowPlatform(header, read));
+        Assert.assertNotNull(new FlowBasedRead(read, "TGCA", 12, new FlowBasedArgumentCollection()));
+        // without mq the same read is not a flow read
+        Assert.assertFalse(FlowBasedReadUtils.hasFlowTags(tpRecord(tpHeader(null), "DDDDD::DDDDDDD", null)));
+    }
+
+    @DataProvider(name = "badTpClip")
+    public Object[][] badTpClip() {
+        return new Object[][] {
+                {"D::", "+", 2, 1},    // too short for the original QUAL, hidden by keeping only the last base
+                {"D::", "+-+", 2, 1},  // leftover characters
+                {"D::", "x-", 2, 1},   // illegal character that is clipped away
+        };
+    }
+
+    @Test(dataProvider = "badTpClip", expectedExceptions = GATKException.class)
+    public void testTpSparseHardClipValidatesOriginalTag(final String qual, final String tp, final int newStart, final int newLength) {
+        final SAMRecord rec = tpRecord(tpHeader("D"), qual, tp);
+        new SAMRecordToGATKReadAdapter(rec).hardClipAttributes(newStart, newLength, qual.length());
+    }
+
     private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
         final SAMRecord rec = tpRecord(header, qual, tp);
         rec.setCigarString(rec.getReadLength() + "M");

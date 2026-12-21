@@ -254,8 +254,9 @@ public class FlowBasedReadUtils {
      * @param sparse the sparse tp string
      * @param newStart first retained base
      * @param newLength number of retained bases
-     * @return the clipped sparse string, or null if the string length is inconsistent with the original QUAL
-     * @throws GATKException if the record has no header with @HD mq
+     * @return the clipped sparse string
+     * @throws GATKException if the record has no header with @HD mq, or the original tag is malformed (wrong length
+     * for the original QUAL, or an illegal character)
      */
     public static String clipSparseTp(final SAMRecord rec, final String sparse, final int newStart, final int newLength) {
         final Integer mq = getHeaderMq(rec.getHeader());
@@ -278,8 +279,16 @@ public class FlowBasedReadUtils {
                 within++;
             }
         }
+        // validate the whole original tag, so malformed input cannot become valid by clipping away the problem
         if ( total != sparse.length() ) {
-            return null;
+            throw new GATKException("tp string length " + sparse.length() + " does not match the " + total
+                    + " bases below mq in read " + rec.getReadName());
+        }
+        for ( int i = 0 ; i < sparse.length() ; i++ ) {
+            final char c = sparse.charAt(i);
+            if ( c != '+' && c != '-' && c != '0' ) {
+                throw new GATKException("Illegal character '" + c + "' in tp string of read " + rec.getReadName());
+            }
         }
         return sparse.substring(before, before + within);
     }
@@ -308,6 +317,11 @@ public class FlowBasedReadUtils {
         return read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
     }
 
+    /** true if the read has flow tags, or the header declares @HD mq (omitted tp == all zeros, and t0 is optional) */
+    public static boolean hasFlowTags(final GATKRead rec, final SAMFileHeader hdr) {
+        return hasFlowTags(rec) || getHeaderMq(hdr) != null;
+    }
+
     public static boolean hasFlowTags(final GATKRead rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
@@ -317,6 +331,7 @@ public class FlowBasedReadUtils {
 
     public static boolean hasFlowTags(final SAMRecord rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
+                || getHeaderMq(rec.getHeader()) != null
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
@@ -332,14 +347,14 @@ public class FlowBasedReadUtils {
      * @return true if the read is flow-based
      */
     public static boolean isFlowPlatform(final SAMFileHeader hdr, final GATKRead read) {
-        if (!hasFlowTags(read)){
+        if (!hasFlowTags(read, hdr)){
             return false;
         }
         return getReadGroupInfo(hdr, read).isFlowPlatform;
     }
     public static synchronized ReadGroupInfo getReadGroupInfo(final SAMFileHeader hdr, final GATKRead read) {
 
-        if ( !hasFlowTags(read) ) {
+        if ( !hasFlowTags(read, hdr) ) {
             throw new IllegalArgumentException("read must be flow based: " + read);
         }
 
