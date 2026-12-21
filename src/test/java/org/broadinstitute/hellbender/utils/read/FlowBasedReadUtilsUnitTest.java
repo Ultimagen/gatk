@@ -253,6 +253,55 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         Assert.assertNotNull(new FlowBasedRead(new SAMRecordToGATKReadAdapter(absent), "TGCA", 12, fbargs));
     }
 
+    private static SAMRecord mappedSparseRecord(final SAMFileHeader header) {
+        // Copilot's example: mq=D, QUAL=D::D, tp=+-, clip the first two (soft clipped) bases
+        final SAMRecord rec = new SAMRecord(header);
+        rec.setReadName("r1");
+        rec.setReferenceName("chr1");
+        rec.setAlignmentStart(100);
+        rec.setCigarString("2S2M");
+        rec.setReadString("CAGA");
+        rec.setBaseQualityString("D::D");
+        rec.setAttribute("RG", "rg1");
+        rec.setAttribute("tp", "+-");
+        return rec;
+    }
+
+    private static SAMFileHeader mappedTpHeader() {
+        final SAMFileHeader header = tpHeader("D");
+        header.addSequence(new SAMSequenceRecord("chr1", 1000));
+        return header;
+    }
+
+    @Test
+    public void testTpSparseReadClipperSoftClipped() {
+        final SAMFileHeader header = mappedTpHeader();
+        final GATKRead clipped = org.broadinstitute.hellbender.utils.clipping.ReadClipper.hardClipSoftClippedBases(
+                new SAMRecordToGATKReadAdapter(mappedSparseRecord(header)));
+        Assert.assertEquals(clipped.getLength(), 2);
+        Assert.assertEquals(clipped.getBaseQualities(), new byte[] {25, 35});
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(clipped, header), new byte[] {-1, 0});
+    }
+
+    @Test(expectedExceptions = GATKException.class, expectedExceptionsMessageRegExp = ".*@HD mq.*")
+    public void testTpSparseReadClipperHeaderless() {
+        // record without a header (e.g. Spark source): mq is unknown, so clipping must fail clearly
+        final SAMRecord rec = mappedSparseRecord(mappedTpHeader());
+        rec.setHeaderStrict(null);
+        org.broadinstitute.hellbender.utils.clipping.ReadClipper.hardClipSoftClippedBases(new SAMRecordToGATKReadAdapter(rec));
+    }
+
+    @Test
+    public void testTpSparseReadClipperHeaderRestored() {
+        final SAMFileHeader header = mappedTpHeader();
+        final SAMRecord rec = mappedSparseRecord(header);
+        rec.setHeaderStrict(null);
+        rec.setHeaderStrict(header); // what ReadUtils.restoreHeaderIfNecessary does
+        final GATKRead clipped = org.broadinstitute.hellbender.utils.clipping.ReadClipper.hardClipSoftClippedBases(
+                new SAMRecordToGATKReadAdapter(rec));
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(clipped, header), new byte[] {-1, 0});
+    }
+
     private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
         final SAMRecord rec = tpRecord(header, qual, tp);
         rec.setCigarString(rec.getReadLength() + "M");

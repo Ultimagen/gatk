@@ -254,13 +254,14 @@ public class FlowBasedReadUtils {
      * @param sparse the sparse tp string
      * @param newStart first retained base
      * @param newLength number of retained bases
-     * @return the clipped sparse string, or null if it cannot be clipped (no mq in the record header, or the string
-     * length is inconsistent with the original QUAL)
+     * @return the clipped sparse string, or null if the string length is inconsistent with the original QUAL
+     * @throws GATKException if the record has no header with @HD mq
      */
     public static String clipSparseTp(final SAMRecord rec, final String sparse, final int newStart, final int newLength) {
         final Integer mq = getHeaderMq(rec.getHeader());
         if ( mq == null ) {
-            return null;
+            throw new GATKException("cannot hard clip sparse tp:Z of read " + rec.getReadName()
+                    + ": the record has no header with @HD mq (restore it, e.g. ReadUtils.restoreHeaderIfNecessary, before clipping)");
         }
         final byte[] quals = rec.getBaseQualities();
         int before = 0;

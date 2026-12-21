@@ -764,6 +764,12 @@ public class SAMRecordToGATKReadAdapter implements GATKRead, Serializable {
     @Override
     public void hardClipAttributes(final int newStart, final int newLength, final int originalLength)
     {
+        // without a header the read group (and @HD mq) are unknown: a sparse tp:Z cannot be clipped consistently
+        if ( samRecord.getHeader() == null && (samRecord.getAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME) instanceof String) ) {
+            throw new GATKException("cannot hard clip sparse tp:Z of read " + samRecord.getReadName()
+                    + ": the record has no header with @HD mq (restore it, e.g. ReadUtils.restoreHeaderIfNecessary, before clipping)");
+        }
+
         // this is currently applicable only for flow based read groups
         if ( samRecord.getReadGroup() == null || samRecord.getReadGroup().getFlowOrder() == null ) {
             return;
