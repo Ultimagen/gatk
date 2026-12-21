@@ -70,6 +70,9 @@ public final class WellformedFlowBasedReadFilter extends ReadFilter {
                 .and(ReadFilterLibrary.FLOW_BASED_TP_ATTRIBUTE_VALID_READ_FILTER)
                 .and(ReadFilterLibrary.FLOW_BASED_TP_ATTRIBUTE_SYMETRIC_READ_FILTER);
 
+        // hand the header to the composed filters (the tp filters need @HD mq to decode sparse tp:Z)
+        wellFormedFilter.setHeader(samHeader);
+
     }
 
     @Override

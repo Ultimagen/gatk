@@ -337,6 +337,26 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         new SAMRecordToGATKReadAdapter(rec).hardClipAttributes(newStart, newLength, qual.length());
     }
 
+    @Test
+    public void testWellformedFlowBasedFilterHeaderlessSparseTp() {
+        // the composed filter must hand its header to the nested tp filters, since a headerless read cannot supply mq
+        final SAMFileHeader header = tpHeader("D");
+        header.addSequence(new SAMSequenceRecord("chr1", 1000));
+        final SAMRecord rec = tpRecord(header, "DDDDD::DDDDDDD", "++");
+        rec.setReadUnmappedFlag(false);
+        rec.setReferenceName("chr1");
+        rec.setAlignmentStart(100);
+        rec.setCigarString("14M");
+        rec.setMappingQuality(60);
+        rec.setAttribute("t0", "DDDDDDDDDDDDDD");
+        rec.setHeaderStrict(null);
+
+        final org.broadinstitute.hellbender.engine.filters.flow.WellformedFlowBasedReadFilter filter =
+                new org.broadinstitute.hellbender.engine.filters.flow.WellformedFlowBasedReadFilter();
+        filter.setHeader(header);
+        Assert.assertTrue(filter.test(new SAMRecordToGATKReadAdapter(rec)));
+    }
+
     private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
         final SAMRecord rec = tpRecord(header, qual, tp);
         rec.setCigarString(rec.getReadLength() + "M");
