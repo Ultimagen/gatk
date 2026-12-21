@@ -210,6 +210,67 @@ public class FlowBasedReadUtilsUnitTest extends GATKBaseTest{
         Assert.assertEquals(FlowBasedReadUtils.getTpValues(tpRecord(tpHeader("E"), "DD", "-+"), null), new byte[] {-1, 1});
     }
 
+    @Test
+    public void testTpAbsentWithLowQual() {
+        // absent tp means all zeros even when some bases are below mq ('?' = Q30 < '@' = Q31)
+        final SAMRecord rec = tpRecord(tpHeader("@"), "?D", null);
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(rec, null), new byte[2]);
+    }
+
+    @Test
+    public void testTpSparseHardClip() {
+        // mq='D': low bases are idx 1,2,4 -> tp "+-+"
+        final SAMRecord rec = tpRecord(tpHeader("D"), "D::D:", "+-+");
+        final SAMRecordToGATKReadAdapter read = new SAMRecordToGATKReadAdapter(rec);
+        // keep bases 2..4 (clip the first two): low bases idx 2,4 -> "-+"
+        read.hardClipAttributes(2, 3, 5);
+        Assert.assertEquals(rec.getAttribute("tp"), "-+");
+        rec.setBaseQualities(java.util.Arrays.copyOfRange(rec.getBaseQualities(), 2, 5));
+        rec.setReadBases(java.util.Arrays.copyOfRange(rec.getReadBases(), 2, 5));
+        Assert.assertEquals(FlowBasedReadUtils.getTpValues(rec, null), new byte[] {-1, 0, 1});
+    }
+
+    @Test
+    public void testTpSparseHardClipBothEnds() {
+        final SAMRecord rec = tpRecord(tpHeader("D"), "D::D:", "+-+");
+        new SAMRecordToGATKReadAdapter(rec).hardClipAttributes(1, 2, 5);
+        Assert.assertEquals(rec.getAttribute("tp"), "+-");
+    }
+
+    private static SAMRecordToGATKReadAdapter filterRead(final SAMFileHeader header, final String qual, final String tp) {
+        final SAMRecord rec = tpRecord(header, qual, tp);
+        rec.setCigarString(rec.getReadLength() + "M");
+        return new SAMRecordToGATKReadAdapter(rec);
+    }
+
+    @Test
+    public void testTpFiltersSparse() {
+        final SAMFileHeader header = tpHeader("D");
+        final org.broadinstitute.hellbender.engine.filters.flow.FlowBasedTPAttributeSymetricReadFilter sym =
+                new org.broadinstitute.hellbender.engine.filters.flow.FlowBasedTPAttributeSymetricReadFilter();
+        final org.broadinstitute.hellbender.engine.filters.flow.FlowBasedTPAttributeValidReadFilter valid =
+                new org.broadinstitute.hellbender.engine.filters.flow.FlowBasedTPAttributeValidReadFilter();
+        sym.setHeader(header);
+        valid.setHeader(header);
+
+        // bases CAGAGCCACCCACG: hmer "CC" is at idx 5-6
+        // asymmetric tp on the CC hmer: "+-"
+        final GATKRead asym = filterRead(header, "DDDDD::DDDDDDD", "+-");
+        Assert.assertFalse(sym.test(asym));
+        Assert.assertTrue(valid.test(asym));
+        // symmetric tp on the CC hmer: "++" (2+1 = 3 <= maxHmer)
+        final GATKRead symmetric = filterRead(header, "DDDDD::DDDDDDD", "++");
+        Assert.assertTrue(sym.test(symmetric));
+        Assert.assertTrue(valid.test(symmetric));
+        // absent tp is all zeros, even with bases below mq
+        final GATKRead absent = filterRead(header, "DDDDD::DDDDDDD", null);
+        Assert.assertTrue(sym.test(absent));
+        Assert.assertTrue(valid.test(absent));
+        // hmer length + tp out of range: CC with "++" and maxHmer=2
+        valid.maxHmer = 2;
+        Assert.assertFalse(valid.test(symmetric));
+    }
+
     @DataProvider(name = "badTp")
     public Object[][] badTp() {
         return new Object[][] {

@@ -215,7 +215,11 @@ public class FlowBasedReadUtils {
 
         final byte[] quals = rec.getBaseQualities();
         final byte[] result = new byte[quals.length];
-        final String sparse = (tp == null) ? "" : (String)tp;
+        if ( tp == null ) {
+            // absent tp == all zeros, regardless of QUAL
+            return result;
+        }
+        final String sparse = (String)tp;
         int next = 0;
         for ( int i = 0 ; i < quals.length ; i++ ) {
             if ( quals[i] >= mq ) {
@@ -239,6 +243,44 @@ public class FlowBasedReadUtils {
             throw new GATKException("tp string has leftover characters for read " + rec.getReadName());
         }
         return result;
+    }
+
+    /**
+     * Hard-clip a sparse tp:Z string together with its read. The sparse string holds one character per base whose QUAL
+     * is below mq, so the clipped range is located by counting such bases in the ORIGINAL qualities
+     * (call this before the record's QUAL is replaced by the clipped QUAL).
+     *
+     * @param rec record still holding the original (unclipped) qualities
+     * @param sparse the sparse tp string
+     * @param newStart first retained base
+     * @param newLength number of retained bases
+     * @return the clipped sparse string, or null if it cannot be clipped (no mq in the record header, or the string
+     * length is inconsistent with the original QUAL)
+     */
+    public static String clipSparseTp(final SAMRecord rec, final String sparse, final int newStart, final int newLength) {
+        final Integer mq = getHeaderMq(rec.getHeader());
+        if ( mq == null ) {
+            return null;
+        }
+        final byte[] quals = rec.getBaseQualities();
+        int before = 0;
+        int within = 0;
+        int total = 0;
+        for ( int i = 0 ; i < quals.length ; i++ ) {
+            if ( quals[i] >= mq ) {
+                continue;
+            }
+            total++;
+            if ( i < newStart ) {
+                before++;
+            } else if ( i < newStart + newLength ) {
+                within++;
+            }
+        }
+        if ( total != sparse.length() ) {
+            return null;
+        }
+        return sparse.substring(before, before + within);
     }
 
     /** same as {@link #getTpValues(SAMRecord, SAMFileHeader)} for a GATKRead */

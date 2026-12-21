@@ -784,6 +784,15 @@ public class SAMRecordToGATKReadAdapter implements GATKRead, Serializable {
                 continue;
             }
 
+            // sparse tp:Z is not one char per base: clip it using the original QUAL mask
+            if ( tag.equals(FlowBasedRead.FLOW_MATRIX_TAG_NAME) && (value instanceof String) ) {
+                final String clipped = FlowBasedReadUtils.clipSparseTp(samRecord, (String)value, newStart, newLength);
+                if ( clipped != null ) {
+                    samRecord.setAttribute(tag, clipped);
+                }
+                continue;
+            }
+
             // check if length is same as original sequence
             if ( value.getClass().isArray() && (Array.getLength(value) != originalLength) ) {
                 continue;
