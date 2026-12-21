@@ -480,10 +480,10 @@ public class FlowBasedRead extends SAMRecordToGATKReadAdapter implements GATKRea
        return samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI) || hasTpFormat();
     }
 
-    // current format: tp present, or tp omitted (all zeros), recognized by t0 or by @HD mq in the header
+    // current format: tp present, or tp omitted (all zeros) in which case the read still carries t0
     private boolean hasTpFormat() {
         return samRecord.hasAttribute(FLOW_MATRIX_TAG_NAME)
-                || ((samRecord.hasAttribute(FLOW_MATRIX_T0_TAG_NAME) || FlowBasedReadUtils.getHeaderMq(samRecord.getHeader()) != null)
+                || (samRecord.hasAttribute(FLOW_MATRIX_T0_TAG_NAME)
                     && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_KR) && !samRecord.hasAttribute(FLOW_MATRiX_OLD_TAG_TI));
     }
 
