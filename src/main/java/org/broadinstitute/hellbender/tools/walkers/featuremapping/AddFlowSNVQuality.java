@@ -195,7 +195,7 @@ public final class AddFlowSNVQuality extends ReadWalker {
             // access data
             final byte[] bases = read.getBasesNoCopy();
             final byte[] quals = read.getBaseQualitiesNoCopy();
-            final byte[] tp = read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+            final byte[] tp = FlowBasedReadUtils.getTpValues(read, getHeaderForReads());
             final byte[] t0 = read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME);
             final byte[] bq = (aqArgs.outputQualityAttribute != null)
                     ? read.getAttributeAsString(aqArgs.outputQualityAttribute).getBytes()
@@ -288,6 +288,8 @@ public final class AddFlowSNVQuality extends ReadWalker {
         if ( aqArgs.outputQualityAttribute != null ) {
             read.setAttribute(aqArgs.outputQualityAttribute, new String(convertErrorProbToFastq(readProbs.baseProbs)));
         } else {
+            // sparse tp is encoded against the current QUAL: make it dense before QUAL is replaced
+            FlowBasedReadUtils.densifySparseTp(read, hdr);
             read.setBaseQualities(convertErrorProbToPhred(readProbs.baseProbs));
         }
         for ( int i = 0 ; i < flowOrderLength ; i++ ) {

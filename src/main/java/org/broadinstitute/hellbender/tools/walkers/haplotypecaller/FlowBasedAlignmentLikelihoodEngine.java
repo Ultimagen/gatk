@@ -167,6 +167,9 @@ public class FlowBasedAlignmentLikelihoodEngine implements ReadLikelihoodCalcula
         for (int i = 0 ; i < likelihoods.evidenceCount(); i++) {
             final GATKRead rd = likelihoods.evidence().get(i);
 
+            // headerless reads (e.g. from a Spark source) lose @HD mq, which sparse tp:Z needs
+            ReadUtils.restoreHeaderIfNecessary(rd, hdr);
+
             final FlowBasedRead fbRead = new FlowBasedRead(rd, flowOrder, rgInfo.maxClass, fbargs);
             fbRead.applyAlignment();
 

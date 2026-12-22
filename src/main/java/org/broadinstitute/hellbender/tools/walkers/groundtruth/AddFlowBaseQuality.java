@@ -1,5 +1,6 @@
 package org.broadinstitute.hellbender.tools.walkers.groundtruth;
 
+import htsjdk.samtools.SAMFileHeader;
 import com.google.common.annotations.VisibleForTesting;
 import org.broadinstitute.barclay.argparser.*;
 import org.broadinstitute.hellbender.cmdline.StandardArgumentDefinitions;
@@ -104,9 +105,13 @@ public final class AddFlowBaseQuality extends ReadWalker {
      * this is the actual 'worker' of the tool
      */
     private GATKRead addBaseQuality(final GATKRead read) {
+        return addBaseQuality(read, getHeaderForReads());
+    }
+
+    GATKRead addBaseQuality(final GATKRead read, final SAMFileHeader hdr) {
 
         // convert to a flow base read
-        final FlowBasedReadUtils.ReadGroupInfo rgInfo = FlowBasedReadUtils.getReadGroupInfo(getHeaderForReads(), read);
+        final FlowBasedReadUtils.ReadGroupInfo rgInfo = FlowBasedReadUtils.getReadGroupInfo(hdr, read);
         final FlowBasedRead   fbRead = new FlowBasedRead(read, rgInfo.flowOrder, rgInfo.maxClass, fbargs);
         final int flowOrderLength = calcFlowOrderLength(rgInfo.flowOrder);
 
@@ -119,6 +124,8 @@ public final class AddFlowBaseQuality extends ReadWalker {
             read.setAttribute(BASE_QUALITY_ATTRIBUTE_NAME, convertPhredToString(phred));
         } else {
             read.setAttribute(OLD_QUALITY_ATTRIBUTE_NAME, convertPhredToString(read.getBaseQualitiesNoCopy()));
+            // sparse tp is encoded against the current QUAL: make it dense before QUAL is replaced
+            FlowBasedReadUtils.densifySparseTp(read, hdr);
             read.setBaseQualities(phred);
         }
 

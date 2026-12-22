@@ -165,14 +165,168 @@ public class FlowBasedReadUtils {
         }
     }
 
+    /** name of the @HD header attribute holding the Phred+33 character of the QUAL threshold (tp:Z sparse format) */
+    public static final String HEADER_MQ_ATTRIBUTE = "mq";
+
+    /**
+     * @return the integer phred threshold declared by the @HD mq attribute of the header (mq is exactly one printable
+     * character, '!'..'~', the Phred+33 encoding of the threshold, e.g. '@' = Q31), or null if absent
+     * @throws GATKException if the attribute is not exactly one printable character (e.g. "31")
+     */
+    public static Integer getHeaderMq(final SAMFileHeader header) {
+        if ( header == null ) {
+            return null;
+        }
+        final String mq = header.getAttribute(HEADER_MQ_ATTRIBUTE);
+        if ( mq == null ) {
+            return null;
+        }
+        if ( mq.length() != 1 || mq.charAt(0) < '!' || mq.charAt(0) > '~' ) {
+            throw new GATKException("Illegal @HD mq attribute (expected exactly one Phred+33 character): " + mq);
+        }
+        return SAMUtils.fastqToPhred(mq.charAt(0));
+    }
+
+    /**
+     * Decode the tp tag of a record into a dense per-base array of -1/0/+1.
+     * Supports the old format (tp:B:c, one value per base) and the sparse format (tp:Z): every base whose
+     * QUAL (phred) is below the @HD mq threshold (mq is a single Phred+33 character) consumes the next tp character ('+' = +1, '-' = -1, '0' = NaN, read as 0);
+     * bases with QUAL &gt;= mq are 0 and consume no character. An absent tag means all zeros when mq is present.
+     *
+     * @param rec record
+     * @param header header holding @HD mq (if null, the record's own header is used)
+     * @return dense tp array, or null if the read has no tp tag and the header has no mq
+     * @throws GATKException if the sparse tag is malformed, or mq is missing for a tp:Z tag
+     */
+    public static byte[] getTpValues(final SAMRecord rec, final SAMFileHeader header) {
+        final Object tp = rec.getAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+        if ( tp != null && !(tp instanceof String) ) {
+            return rec.getSignedByteArrayAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+        }
+
+        final SAMFileHeader hdr = (header != null) ? header : rec.getHeader();
+        final Integer mq = getHeaderMq(hdr);
+        if ( mq == null ) {
+            if ( tp == null ) {
+                return null;
+            }
+            throw new GATKException("tp:Z tag requires @HD mq attribute: " + rec.getReadName());
+        }
+
+        final byte[] quals = rec.getBaseQualities();
+        final byte[] result = new byte[quals.length];
+        if ( tp == null ) {
+            // absent tp == all zeros, regardless of QUAL
+            return result;
+        }
+        final String sparse = (String)tp;
+        int next = 0;
+        for ( int i = 0 ; i < quals.length ; i++ ) {
+            if ( quals[i] >= mq ) {
+                continue;
+            }
+            if ( next >= sparse.length() ) {
+                throw new GATKException("tp string too short for read " + rec.getReadName());
+            }
+            final char c = sparse.charAt(next++);
+            if ( c == '0' ) {
+                result[i] = 0;
+            } else if ( c == '+' ) {
+                result[i] = 1;
+            } else if ( c == '-' ) {
+                result[i] = -1;
+            } else {
+                throw new GATKException("Illegal character '" + c + "' in tp string of read " + rec.getReadName());
+            }
+        }
+        if ( next != sparse.length() ) {
+            throw new GATKException("tp string has leftover characters for read " + rec.getReadName());
+        }
+        return result;
+    }
+
+    /**
+     * Hard-clip a sparse tp:Z string together with its read. The sparse string holds one character per base whose QUAL
+     * is below mq, so the clipped range is located by counting such bases in the ORIGINAL qualities
+     * (call this before the record's QUAL is replaced by the clipped QUAL).
+     *
+     * @param rec record still holding the original (unclipped) qualities
+     * @param sparse the sparse tp string
+     * @param newStart first retained base
+     * @param newLength number of retained bases
+     * @return the clipped sparse string
+     * @throws GATKException if the record has no header with @HD mq, or the original tag is malformed (wrong length
+     * for the original QUAL, or an illegal character)
+     */
+    public static String clipSparseTp(final SAMRecord rec, final String sparse, final int newStart, final int newLength) {
+        final Integer mq = getHeaderMq(rec.getHeader());
+        if ( mq == null ) {
+            throw new GATKException("cannot hard clip sparse tp:Z of read " + rec.getReadName()
+                    + ": the record has no header with @HD mq (restore it, e.g. ReadUtils.restoreHeaderIfNecessary, before clipping)");
+        }
+        final byte[] quals = rec.getBaseQualities();
+        int before = 0;
+        int within = 0;
+        int total = 0;
+        for ( int i = 0 ; i < quals.length ; i++ ) {
+            if ( quals[i] >= mq ) {
+                continue;
+            }
+            total++;
+            if ( i < newStart ) {
+                before++;
+            } else if ( i < newStart + newLength ) {
+                within++;
+            }
+        }
+        // validate the whole original tag, so malformed input cannot become valid by clipping away the problem
+        if ( total != sparse.length() ) {
+            throw new GATKException("tp string length " + sparse.length() + " does not match the " + total
+                    + " bases below mq in read " + rec.getReadName());
+        }
+        for ( int i = 0 ; i < sparse.length() ; i++ ) {
+            final char c = sparse.charAt(i);
+            if ( c != '+' && c != '-' && c != '0' ) {
+                throw new GATKException("Illegal character '" + c + "' in tp string of read " + rec.getReadName());
+            }
+        }
+        return sparse.substring(before, before + within);
+    }
+
+    /**
+     * If the read carries a sparse tp:Z tag, replace it by the dense tp:B:c equivalent (decoded against the CURRENT
+     * qualities). Call this before changing the read's QUAL: sparse tp is tied to the QUAL/mq mask, so replacing QUAL
+     * would otherwise leave the tag undecodable or silently misaligned. An absent tp (all zeros) and an already dense tp
+     * are independent of QUAL and are left alone.
+     */
+    public static void densifySparseTp(final GATKRead read, final SAMFileHeader header) {
+        if ( read instanceof SAMRecordToGATKReadAdapter ) {
+            final SAMRecord rec = ((SAMRecordToGATKReadAdapter)read).getEncapsulatedSamRecord();
+            if ( rec.getAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME) instanceof String ) {
+                read.setAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME, getTpValues(rec, header));
+            }
+        }
+    }
+
+    /** same as {@link #getTpValues(SAMRecord, SAMFileHeader)} for a GATKRead */
+    public static byte[] getTpValues(final GATKRead read, final SAMFileHeader header) {
+        if ( read instanceof SAMRecordToGATKReadAdapter ) {
+            return getTpValues(((SAMRecordToGATKReadAdapter)read).getEncapsulatedSamRecord(), header);
+        }
+        // no access to the underlying record type: only the old format can be handled
+        return read.getAttributeAsByteArray(FlowBasedRead.FLOW_MATRIX_TAG_NAME);
+    }
+
     public static boolean hasFlowTags(final GATKRead rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
+                || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
     }
 
     public static boolean hasFlowTags(final SAMRecord rec) {
         return rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_TAG_NAME)
+                || rec.hasAttribute(FlowBasedRead.FLOW_MATRIX_T0_TAG_NAME)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_KR)
                 || rec.hasAttribute(FlowBasedRead.FLOW_MATRiX_OLD_TAG_TI);
 

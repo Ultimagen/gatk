@@ -13,6 +13,7 @@ import org.broadinstitute.hellbender.utils.pairhmm.PairHMMInputScoreImputation;
 import org.broadinstitute.hellbender.utils.pairhmm.PairHMMInputScoreImputator;
 import org.broadinstitute.hellbender.utils.read.FlowBasedReadUtils;
 import org.broadinstitute.hellbender.utils.read.GATKRead;
+import org.broadinstitute.hellbender.utils.read.ReadUtils;
 import org.broadinstitute.hellbender.utils.haplotype.FlowBasedHaplotype;
 import org.broadinstitute.hellbender.utils.read.FlowBasedRead;
 import org.broadinstitute.hellbender.tools.FlowBasedArgumentCollection;
@@ -230,6 +231,9 @@ public class FlowBasedHMMEngine implements ReadLikelihoodCalculationEngine {
         //convert all reads to FlowBasedReads (i.e. parse the matrix of P(call | haplotype) for each read from the BAM)
         for (int i = 0 ; i < likelihoods.evidenceCount(); i++) {
             final GATKRead rd = likelihoods.evidence().get(i);
+
+            // headerless reads (e.g. from a Spark source) lose @HD mq, which sparse tp:Z needs
+            ReadUtils.restoreHeaderIfNecessary(rd, hdr);
 
             // create a flow based read
             final FlowBasedRead fbRead = new FlowBasedRead(rd, flowOrder, rgInfo.maxClass, fbargs);
