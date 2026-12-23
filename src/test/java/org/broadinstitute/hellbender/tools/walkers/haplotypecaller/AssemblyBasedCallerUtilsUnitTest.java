@@ -154,6 +154,59 @@ public class AssemblyBasedCallerUtilsUnitTest extends GATKBaseTest {
         }
     }
 
+    @DataProvider(name = "sparseTpClippingModes")
+    public Object[][] sparseTpClippingModes() {
+        final List<Object[]> result = new ArrayList<>();
+        for (final boolean correctOverlap : new boolean[]{false, true}) {
+            for (final boolean headerless : new boolean[]{false, true}) {
+                result.add(new Object[]{correctOverlap, headerless});
+            }
+        }
+        return result.toArray(new Object[0][]);
+    }
+
+    // finalizeRegion hard clips soft-clipped bases and low quality tails (also for the hard-clipped pileup reads);
+    // sparse tp:Z must follow the clipping with and without overlap correction, and for headerless reads (BIOIN-3454).
+    @Test(dataProvider = "sparseTpClippingModes")
+    public void testFinalizeRegionSparseTpClipping(final boolean correctOverlap, final boolean headerless) {
+        final SAMFileHeader hdr = ArtificialReadUtils.createArtificialSamHeader(1, 1, 100000000);
+        final SAMReadGroupRecord rg = new SAMReadGroupRecord("rg1");
+        rg.setSample("sample");
+        rg.setPlatform("ULTIMA");
+        rg.setFlowOrder("TGCA");
+        hdr.addReadGroup(rg);
+        hdr.setAttribute("mq", "D"); // Q35
+
+        // below mq at 1 (soft clipped), 10 and 19 (low quality tail, removed by hardClipLowQualEnds)
+        final SAMRecord rec = new SAMRecord(hdr);
+        rec.setReadName("r");
+        rec.setReferenceName("1");
+        rec.setAlignmentStart(100);
+        rec.setMappingQuality(60);
+        rec.setCigarString("3S17M");
+        rec.setReadString("ACGTACGGTCATGCATTGCA");
+        rec.setBaseQualityString("D5DDDDDDDD:DDDDDDDD#");
+        rec.setAttribute("RG", "rg1");
+        rec.setAttribute("tp", "+-0");
+        final byte[] full = FlowBasedReadUtils.getTpValues(rec, hdr);
+        final byte[] expected = Arrays.copyOfRange(full, 3, 19);
+        Assert.assertEquals(expected[7], -1);
+
+        if (headerless) {
+            rec.setHeaderStrict(null);
+        }
+        final AssemblyRegion region = new AssemblyRegion(new SimpleInterval("1", 90, 140), 10, hdr);
+        region.add(new SAMRecordToGATKReadAdapter(rec));
+        AssemblyBasedCallerUtils.finalizeRegion(region, false, true, (byte) 9, hdr, SampleList.singletonSampleList("sample"),
+                correctOverlap, false, false, true, false, new CachingIndexedFastaSequenceFile(Path.of(b37Reference)));
+
+        for (final List<GATKRead> reads : Arrays.asList(region.getReads(), region.getHardClippedPileupReads())) {
+            Assert.assertEquals(reads.size(), 1);
+            Assert.assertEquals(reads.get(0).getLength(), 16);
+            Assert.assertEquals(FlowBasedReadUtils.getTpValues(reads.get(0), hdr), expected);
+        }
+    }
+
     // ------------------------------------------------------------------------
     //
     //  Test annotation of reads for bamout
