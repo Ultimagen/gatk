@@ -22,6 +22,7 @@ import org.broadinstitute.hellbender.utils.haplotype.Event;
 import org.broadinstitute.hellbender.utils.haplotype.EventMap;
 import org.broadinstitute.hellbender.utils.haplotype.Haplotype;
 import org.broadinstitute.hellbender.utils.read.ArtificialReadUtils;
+import org.broadinstitute.hellbender.utils.read.FlowBasedReadUtils;
 import org.broadinstitute.hellbender.utils.read.GATKRead;
 import org.broadinstitute.hellbender.utils.read.SAMRecordToGATKReadAdapter;
 import org.broadinstitute.hellbender.utils.smithwaterman.SmithWatermanAligner;
@@ -84,6 +85,73 @@ public class AssemblyBasedCallerUtilsUnitTest extends GATKBaseTest {
         // make sure that the original reads are not changed due to finalizeRegion()
         Assert.assertTrue(reads.get(0).convertToSAMRecord(header).equals(orgRead0));
         Assert.assertTrue(reads.get(1).convertToSAMRecord(header).equals(orgRead1));
+    }
+
+    // Sparse tp:Z (@HD mq) holds one char per base with QUAL < mq. The overlap correction in finalizeRegion lowers QUAL of
+    // agreeing bases in the overlap of mates (to ~Q20, below mq=Q35 here), which used to make tp undecodable (BIOIN-3454).
+    @Test
+    public void testFinalizeRegionSparseTpOverlappingMates() {
+        final SAMFileHeader hdr = ArtificialReadUtils.createArtificialSamHeader(1, 1, 100000000);
+        final SAMReadGroupRecord rg = new SAMReadGroupRecord("rg1");
+        rg.setSample("sample");
+        hdr.addReadGroup(rg);
+        hdr.setAttribute("mq", "D"); // Q35
+
+        final String seq = "ACGTACGGTCATGCATTGCAGCTAGCATCG";
+        final String qual1 = "DDDDDDDDDDDDDD5DDDDD"; // one base below mq
+        final String qual2 = "DDDDDDDDDDDDDDDD:DDD"; // one base below mq
+        final SAMRecord rec1 = new SAMRecord(hdr);
+        rec1.setReadName("pair");
+        rec1.setReadPairedFlag(true);
+        rec1.setProperPairFlag(true);
+        rec1.setMateNegativeStrandFlag(true);
+        rec1.setFirstOfPairFlag(true);
+        rec1.setReferenceName("1");
+        rec1.setAlignmentStart(100);
+        rec1.setMappingQuality(60);
+        rec1.setCigarString("20M");
+        rec1.setMateReferenceName("1");
+        rec1.setMateAlignmentStart(105);
+        rec1.setInferredInsertSize(25);
+        rec1.setReadString(seq.substring(0, 20));
+        rec1.setBaseQualityString(qual1);
+        rec1.setAttribute("RG", "rg1");
+        rec1.setAttribute("tp", "+");
+
+        final SAMRecord rec2 = new SAMRecord(hdr);
+        rec2.setReadName("pair");
+        rec2.setReadPairedFlag(true);
+        rec2.setProperPairFlag(true);
+        rec2.setReadNegativeStrandFlag(true);
+        rec2.setSecondOfPairFlag(true);
+        rec2.setReferenceName("1");
+        rec2.setAlignmentStart(105);
+        rec2.setMappingQuality(60);
+        rec2.setCigarString("20M");
+        rec2.setMateReferenceName("1");
+        rec2.setMateAlignmentStart(100);
+        rec2.setInferredInsertSize(-25);
+        rec2.setReadString(seq.substring(5, 25));
+        rec2.setBaseQualityString(qual2);
+        rec2.setAttribute("RG", "rg1");
+        rec2.setAttribute("tp", "-");
+
+        final byte[] expected1 = FlowBasedReadUtils.getTpValues(rec1, hdr);
+        final byte[] expected2 = FlowBasedReadUtils.getTpValues(rec2, hdr);
+
+        final AssemblyRegion region = new AssemblyRegion(new SimpleInterval("1", 90, 140), 10, hdr);
+        region.addAll(Arrays.asList(new SAMRecordToGATKReadAdapter(rec1), new SAMRecordToGATKReadAdapter(rec2)));
+        AssemblyBasedCallerUtils.finalizeRegion(region, false, false, (byte) 9, hdr, SampleList.singletonSampleList("sample"),
+                true, false, false, false, false, new CachingIndexedFastaSequenceFile(Path.of(b37Reference)));
+
+        final List<GATKRead> out = region.getReads();
+        Assert.assertEquals(out.size(), 2);
+        // QUAL was lowered by the overlap correction, so more bases are now below mq than tp was written for
+        Assert.assertTrue(out.get(0).getBaseQualities()[10] < 35);
+        for (final GATKRead read : out) {
+            final byte[] expected = read.isFirstOfPair() ? expected1 : expected2;
+            Assert.assertEquals(FlowBasedReadUtils.getTpValues(read, hdr), expected);
+        }
     }
 
     // ------------------------------------------------------------------------
