@@ -141,6 +141,11 @@ public final class AssemblyBasedCallerUtils {
         final List<GATKRead> hardClippedReadsToUse = new ArrayList<>();
 
         for (final GATKRead originalRead : region.getReads()) {
+            // Sparse tp:Z is tied to the QUAL/mq mask, so it does not survive what happens below: overlap correction lowers
+            // QUAL, and clipping changes the read length. Make it dense (per-base) now, while QUAL is still the original one
+            // it was written for. This is a no-op for reads with dense or absent tp.
+            ReadUtils.restoreHeaderIfNecessary(originalRead, readsHeader);
+            FlowBasedReadUtils.densifySparseTp(originalRead, readsHeader);
             // TODO include a deletion w.r.t. the reference.  We must remove kmers that occur before the reference haplotype start
             GATKRead readTemp =  dontUseSoftClippedBases || ! ( overrideSoftclipFragmentCheck || ReadUtils.hasWellDefinedFragmentSize(originalRead)) ?
                     ReadClipper.hardClipSoftClippedBases(originalRead) : revertSoftClippedBases(originalRead);
